@@ -471,10 +471,11 @@ function compose(key, reg, rec, asks) {
 }
 
 const muted = () => settings.muted || quiet.on;
+const PET_SIZES = { small: 0.72, normal: 1, large: 1.2 }; // tray menu → Pet size
 function send(pet) {
   if (!pet.ready || pet.win.isDestroyed()) return;
   const { agents, ...main } = pet.payload;
-  pet.win.webContents.send("state", { ...main, robot: lookFor(pet.key, pet.payload.project), colour: projectColour(pet.payload.project), muted: muted(), quiet: quiet.on, sound: settings.sound, limits: meters.limits && meters.limits.worst >= LIMIT_WARN ? { ...meters.limits, text: limitText(meters.limits) } : null });
+  pet.win.webContents.send("state", { ...main, robot: lookFor(pet.key, pet.payload.project), colour: projectColour(pet.payload.project), scale: PET_SIZES[settings.petSize] || 1, bg: Boolean(pet.reg && pet.reg.kind === "bg" && !pet.reg.demo), muted: muted(), quiet: quiet.on, sound: settings.sound, limits: meters.limits && meters.limits.worst >= LIMIT_WARN ? { ...meters.limits, text: limitText(meters.limits) } : null });
 }
 function sendKid(pet, kid) {
   if (!kid.ready || kid.win.isDestroyed()) return;
@@ -977,6 +978,16 @@ function appMenu() {
       ],
     },
     { label: "Mute sounds", type: "checkbox", checked: settings.muted, click: () => { settings.muted = !settings.muted; changed(); } },
+    {
+      label: "Pet size",
+      submenu: [["small", "Small"], ["normal", "Normal"], ["large", "Large"]].map(([id, name]) => ({
+        label: name,
+        type: "radio",
+        checked: (settings.petSize || "normal") === id,
+        click: () => { settings.petSize = id; changed(); sendAll(); },
+      })),
+    },
+    { label: "Open the session waiting longest  (Super+Alt+N)", click: openNextWaiting },
     { label: "Desktop notification when a session needs you", type: "checkbox", checked: settings.notify !== false, click: () => { settings.notify = settings.notify === false; changed(); } },
     {
       label: "When a session needs you",
@@ -1134,10 +1145,12 @@ function backgroundItems(pet) {
     execFile("notify-send", ["-a", "Session pets", "-i", path.join(__dirname, "icon.png"), title, String(err ? (out || err.message) : out || "").trim().slice(0, 300)], () => {});
   return [
     {
+      id: "logs",
       label: "Show its recent output",
       click: () => execFile("gnome-terminal", ["--title", `${name}: recent output`, "--", "bash", "-c", '"$0" logs "$1" | less -R +G', CLAUDE_BIN, id], () => {}),
     },
     {
+      id: "stop",
       label: "Stop this session…",
       click: async () => {
         if (!(await ask(`Stop ${name}?`, "Its conversation is kept; click the pet later to continue it.", "Stop"))) return;
@@ -1217,6 +1230,22 @@ ipcMain.on("socket", (event, rect) => {
 });
 
 // A click on a robot: bring its session's terminal to the front. On the group: show every pet for a minute.
+ipcMain.on("act", (event, what) => {
+  const { pet } = ownerOf(event);
+  if (!pet || !pet.reg || pet.reg.demo) return;
+  if (what === "open") return focusTerminal(pet);
+  if (pet.reg.kind !== "bg") return;
+  const item = backgroundItems(pet).find((i) => i.id === what);
+  if (item) item.click();
+});
+
+/** Super+Alt+N: open the session that has waited for you longest. */
+function openNextWaiting() {
+  const waiting = [...pets.values()].filter((p) => p.payload && p.payload.state === "needs" && p.reg && !p.reg.demo).sort((a, b) => (a.payload.since || 0) - (b.payload.since || 0));
+  if (waiting.length) return focusTerminal(waiting[0]);
+  execFile("notify-send", ["-a", "Session pets", "-i", path.join(__dirname, "icon.png"), "Nothing is waiting for you"], () => {});
+}
+
 ipcMain.on("focus", (event) => {
   const { pet, group: isGroup } = ownerOf(event);
   if (isGroup) {
@@ -1593,6 +1622,7 @@ app.whenReady().then(() => {
   try {
     globalShortcut.register("Super+Alt+P", showAll);
     globalShortcut.register("Super+Alt+A", openAskWindow);
+    globalShortcut.register("Super+Alt+N", openNextWaiting);
     globalShortcut.register("Super+Alt+Q", () => {
       settings.quiet = settings.quiet === "on" ? "auto" : "on";
       changed();

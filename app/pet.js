@@ -91,7 +91,10 @@
       case "compacting":
         return { cls: "compacting", text: "Tidying up its memory…" };
       case "working":
-        return { cls: "working", text: r.tool ? (r.detail ? `${r.tool} · ${r.detail}` : r.tool) : "Working" };
+      {
+        const long = ago(now() - (r.since || now()));
+        return { cls: "working", text: r.tool ? (long ? `${r.tool} · ${long}` : r.tool) : long ? `Working · ${long}` : "Working" };
+      }
       case "needs": {
         if (r.question) return { cls: "needs", text: r.ask && r.ask.agent ? `${r.ask.agent} asks` : "Has a question" };
         if (r.ask) {
@@ -209,11 +212,61 @@
       batt.classList.toggle("tired", lim.worst >= 95);
       batt.title = `Usage: ${lim.text}`;
     }
+    paintCard();
     reshape();
   }
 
-  // Only the bubble, the robot, its label and the badges take clicks.
-  const win = window.petWindow(pet, () => [bub, char, tag, ...[moreEl, todoEl, fuel, filesEl, batt].filter((el) => !el.hidden)], char, {
+  // ---------- the hover card: details and quick actions while the mouse rests on the pet ----------
+  const card = $("card");
+  let cardTimer = null;
+  function paintCard() {
+    if (!rec || card.hidden) return;
+    const v = view(rec);
+    card.style.setProperty("--pc", /^#[0-9a-f]{6}$/i.test(rec.colour || "") ? rec.colour : "#9d8f98");
+    $("cName").textContent = rec.name || rec.project || "claude";
+    const long = ago(now() - (rec.since || now()));
+    $("cState").textContent = long && !/ago|min|h\b/.test(v.text) ? `${v.text} · ${long}` : v.text;
+    const detail = rec.ask ? `${rec.ask.tool}: ${rec.ask.full || rec.ask.detail || ""}` : rec.tool && rec.detail ? `${rec.tool}: ${rec.detail}` : v.sub || rec.summary || "";
+    $("cDetail").hidden = !detail;
+    $("cDetail").textContent = detail;
+    $("cWhere").hidden = !rec.cwd;
+    $("cWhere").textContent = rec.cwd ? rec.cwd.replace(/^\/home\/[^/]+/, "~") : "";
+    $("cLogs").hidden = $("cStop").hidden = !rec.bg;
+    $("cOpen").textContent = rec.bg ? "Open" : "Terminal";
+  }
+  function showCard() {
+    clearTimeout(cardTimer);
+    cardTimer = setTimeout(() => {
+      if (pet.classList.contains("dragging")) return;
+      card.hidden = false;
+      pet.classList.add("carded");
+      paintCard();
+      reshape();
+    }, 450);
+  }
+  function hideCard(soon) {
+    clearTimeout(cardTimer);
+    cardTimer = setTimeout(() => {
+      card.hidden = true;
+      pet.classList.remove("carded");
+      reshape();
+    }, soon ? 0 : 350);
+  }
+  for (const el of [char, tag, card]) {
+    el.addEventListener("mouseenter", showCard);
+    el.addEventListener("mouseleave", () => hideCard(false));
+  }
+  document.addEventListener("mousedown", () => { if (card.hidden) clearTimeout(cardTimer); }, true);
+  for (const [id, what] of [["cOpen", "open"], ["cLogs", "logs"], ["cStop", "stop"]]) {
+    $(id).addEventListener("click", (e) => {
+      e.stopPropagation();
+      hideCard(true);
+      window.pets.act(what);
+    });
+  }
+
+  // Only the bubble, the card, the robot, its label and the badges take clicks.
+  const win = window.petWindow(pet, () => [bub, char, tag, ...(card.hidden ? [] : [card]), ...[moreEl, todoEl, fuel, filesEl, batt].filter((el) => !el.hidden)], char, {
     onClick: () => window.pets.focus(), // jump to this session's terminal
   });
   const reshape = win.reshape;
@@ -242,6 +295,9 @@
       Robots.paint(char, r.robot || Robots.DEFAULTS[0]);
     }
     tag.textContent = r.name || r.project || "claude";
+    const scale = [0.72, 1, 1.2].includes(r.scale) ? r.scale : 1;
+    document.body.style.setProperty("--s", scale);
+    document.body.classList.toggle("small", scale < 1);
     // the project's colour: a stripe on the name tag (see "Colour for …" in the pet's menu)
     tag.style.boxShadow = /^#[0-9a-f]{6}$/i.test(r.colour || "") ? `inset 5px 0 0 ${r.colour}, 0 0 0 1.5px ${r.colour}99` : "";
     tag.style.paddingLeft = r.colour ? "13px" : "";
