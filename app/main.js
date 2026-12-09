@@ -4,7 +4,7 @@
 // registry (~/.claude/sessions/<pid>.json), the same data the terminal tab header uses.
 // The hooks (~/.claude/pets/report.py -> ~/.claude/pets/status/<session>.json) only add
 // detail, such as which tool is running. See state.js for how the two are combined.
-const { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, screen, Tray } = require("electron");
+const { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, screen, Tray } = require("electron");
 const { execFile } = require("child_process");
 const fs = require("fs");
 const os = require("os");
@@ -142,6 +142,17 @@ function saveProjects() {
   } catch {}
 }
 /** The robot a session wears: its project's chosen robot if it has one, else its random one; plus the project's accessory. */
+// Each project's name tag gets its own colour, so many look-alike pets can be told apart.
+const PROJECT_COLOURS = { Blue: "#3b82f6", Green: "#22c55e", Orange: "#f97316", Pink: "#ec4899", Purple: "#a855f7", Teal: "#14b8a6", Yellow: "#eab308", Red: "#ef4444" };
+function projectColour(project) {
+  const set = projects[project] && projects[project].colour;
+  if (set && Object.values(PROJECT_COLOURS).includes(set)) return set;
+  let h = 0;
+  for (const ch of String(project || "")) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  const all = Object.values(PROJECT_COLOURS);
+  return all[h % all.length];
+}
+
 function lookFor(key, project) {
   const p = projects[project] || {};
   const fixed = p.robot && roster.find((r) => r.id === p.robot);
@@ -463,7 +474,7 @@ const muted = () => settings.muted || quiet.on;
 function send(pet) {
   if (!pet.ready || pet.win.isDestroyed()) return;
   const { agents, ...main } = pet.payload;
-  pet.win.webContents.send("state", { ...main, robot: lookFor(pet.key, pet.payload.project), muted: muted(), quiet: quiet.on, sound: settings.sound, limits: meters.limits && meters.limits.worst >= LIMIT_WARN ? { ...meters.limits, text: limitText(meters.limits) } : null });
+  pet.win.webContents.send("state", { ...main, robot: lookFor(pet.key, pet.payload.project), colour: projectColour(pet.payload.project), muted: muted(), quiet: quiet.on, sound: settings.sound, limits: meters.limits && meters.limits.worst >= LIMIT_WARN ? { ...meters.limits, text: limitText(meters.limits) } : null });
 }
 function sendKid(pet, kid) {
   if (!kid.ready || kid.win.isDestroyed()) return;
@@ -707,6 +718,7 @@ function scan() {
     }
     const json = JSON.stringify({ ...payload, since: Math.round(payload.since), quiet: Math.floor(payload.quiet / 60) });
     if (json === pet.json) continue;
+    if (payload.state === "needs" && (!pet.payload || pet.payload.state !== "needs" || pet.payload.since !== payload.since)) notifyNeeds(pet, payload);
     pet.payload = payload;
     pet.json = json;
     if (pet.win.isDestroyed()) continue;
@@ -965,6 +977,7 @@ function appMenu() {
       ],
     },
     { label: "Mute sounds", type: "checkbox", checked: settings.muted, click: () => { settings.muted = !settings.muted; changed(); } },
+    { label: "Desktop notification when a session needs you", type: "checkbox", checked: settings.notify !== false, click: () => { settings.notify = settings.notify === false; changed(); } },
     {
       label: "When a session needs you",
       submenu: [
@@ -1058,6 +1071,18 @@ function updateTray() {
   ]));
 }
 
+// ---------- a desktop notification when a session starts waiting for you ----------
+// Clicking "Open" on it opens the session. Not in quiet mode, and it can be turned off in the tray menu.
+function notifyNeeds(pet, payload) {
+  if (settings.notify === false || quiet.on || !pet.reg || pet.reg.demo) return;
+  const what = payload.question ? "has a question" : payload.ask && payload.ask.tool ? `asks to use ${payload.ask.tool}` : payload.tool ? `asks to use ${payload.tool}` : "needs you";
+  const body = payload.ask && payload.ask.full ? String(payload.ask.full).slice(0, 200) : "";
+  execFile("notify-send", ["-a", "Session pets", "-u", "critical", "-i", path.join(__dirname, "icon.png"), "-A", "open=Open", "--wait", `${payload.name} ${what}`, body],
+    { timeout: 30 * 60_000 }, (err, out) => {
+      if (!err && String(out).trim() === "open") focusTerminal(pets.get(pet.key));
+    });
+}
+
 // ---------- jump to a session's terminal ----------
 function focusTerminal(pet) {
   if (!pet || !pet.reg || pet.reg.demo) return;
@@ -1092,6 +1117,45 @@ function openBackground(pet) {
   execFile("gnome-terminal", ["--working-directory", pet.reg.cwd || HOME, "--", CLAUDE_BIN, "attach", id], { timeout: 8000 }, (err) => {
     if (err) console.error(`attach ${id}:`, err.message);
   });
+}
+
+const bgId = (pet) => {
+  const id = String(pet.reg.jobId || pet.reg.sessionId || "");
+  return /^[\w.-]{1,80}$/.test(id) ? id : null;
+};
+/** Right-click items for a background session: its recent output, stop it, remove it from the list. */
+function backgroundItems(pet) {
+  const id = bgId(pet);
+  if (!id) return [];
+  const name = pet.payload.name;
+  const ask = (message, detail, button) =>
+    dialog.showMessageBox({ type: "question", buttons: [button, "Cancel"], defaultId: 1, cancelId: 1, message, detail }).then((r) => r.response === 0);
+  const tell = (title, err, out) =>
+    execFile("notify-send", ["-a", "Session pets", "-i", path.join(__dirname, "icon.png"), title, String(err ? (out || err.message) : out || "").trim().slice(0, 300)], () => {});
+  return [
+    {
+      label: "Show its recent output",
+      click: () => execFile("gnome-terminal", ["--title", `${name}: recent output`, "--", "bash", "-c", '"$0" logs "$1" | less -R +G', CLAUDE_BIN, id], () => {}),
+    },
+    {
+      label: "Stop this session…",
+      click: async () => {
+        if (!(await ask(`Stop ${name}?`, "Its conversation is kept; click the pet later to continue it.", "Stop"))) return;
+        execFile(CLAUDE_BIN, ["stop", id], { timeout: 30000 }, (err, out, errOut) => tell(err ? `Could not stop ${name}` : `${name} stopped`, err, errOut || out));
+      },
+    },
+    {
+      label: "Remove from the list…",
+      click: async () => {
+        if (!(await ask(`Remove ${name} from the list?`, "Claude Code removes it only if that is safe (it refuses when its worktree has unpushed work). Its conversation stays in claude --resume.", "Remove"))) return;
+        execFile(CLAUDE_BIN, ["rm", id], { timeout: 30000 }, (err, out, errOut) => tell(err ? `Could not remove ${name}` : `${name} removed`, err, errOut || out));
+      },
+    },
+  ];
+}
+/** Clicking the group: `claude agents` lists every background session, to open any of them. */
+function openAgentList() {
+  execFile("gnome-terminal", ["--title", "Claude sessions", "--", CLAUDE_BIN, "agents"], { timeout: 8000 }, () => {});
 }
 
 /** The pet, and the subagent if it was a subagent's window, that sent a message. */
@@ -1156,6 +1220,7 @@ ipcMain.on("socket", (event, rect) => {
 ipcMain.on("focus", (event) => {
   const { pet, group: isGroup } = ownerOf(event);
   if (isGroup) {
+    if (group.members.some((m) => { const p = pets.get(m.key); return p && p.reg && p.reg.kind === "bg"; })) return openAgentList();
     expandUntil = Date.now() + 60_000;
     crowd();
     setTimeout(crowd, 60_500);
@@ -1376,6 +1441,7 @@ ipcMain.on("menu", (event) => {
       { label: "Resting sessions: click one to open its terminal", enabled: false },
       ...group.members.map((m) => ({ label: `${m.name}: ${m.state}`, click: () => focusTerminal(pets.get(m.key)) })),
       { type: "separator" },
+      { label: "Open the list of all sessions", click: openAgentList },
       { label: "Show them for a minute", click: () => { expandUntil = Date.now() + 60_000; crowd(); setTimeout(crowd, 60_500); } },
       { label: "Stop grouping resting sessions", click: () => { settings.group = false; changed(); crowd(); } },
     ]).popup({ window: group.win });
@@ -1417,7 +1483,15 @@ ipcMain.on("menu", (event) => {
   Menu.buildFromTemplate([
     { label: `${pet.payload.name}  (${pet.payload.cwd || project})`, enabled: false },
     { label: "Open its terminal", click: () => focusTerminal(pet), enabled: Boolean(pet.reg && !pet.reg.demo) },
+    ...(pet.reg && pet.reg.kind === "bg" && !pet.reg.demo ? backgroundItems(pet) : []),
     { type: "separator" },
+    {
+      label: `Colour for ${project}`,
+      submenu: [
+        { label: "Automatic", type: "radio", checked: !proj.colour, click: () => setProject({ colour: null }) },
+        ...Object.entries(PROJECT_COLOURS).map(([name, c]) => ({ label: name, type: "radio", checked: proj.colour === c, click: () => setProject({ colour: c }) })),
+      ],
+    },
     {
       label: "Whose session is this?",
       enabled: people().length > 0 && !proj.robot,

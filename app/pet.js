@@ -242,6 +242,9 @@
       Robots.paint(char, r.robot || Robots.DEFAULTS[0]);
     }
     tag.textContent = r.name || r.project || "claude";
+    // the project's colour: a stripe on the name tag (see "Colour for …" in the pet's menu)
+    tag.style.boxShadow = /^#[0-9a-f]{6}$/i.test(r.colour || "") ? `inset 5px 0 0 ${r.colour}, 0 0 0 1.5px ${r.colour}99` : "";
+    tag.style.paddingLeft = r.colour ? "13px" : "";
     tag.title = `${r.robot ? r.robot.name + " · " : ""}${r.cwd || ""}\nClick the robot to open its terminal`;
     document.title = `Session pet: ${r.name}`;
     // Subagents have their own small windows; past four they show here as "+N".
