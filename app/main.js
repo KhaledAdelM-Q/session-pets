@@ -198,7 +198,7 @@ function liveSessions() {
   ];
   for (const reg of entries) {
     if (!reg || !reg.pid || !reg.sessionId) continue;
-    if (reg.kind && reg.kind !== "interactive") continue; // background jobs and daemons get no pet
+    if (reg.kind && reg.kind !== "interactive" && reg.kind !== "bg") continue; // background sessions get a pet too; daemons do not
     const start = procStart(reg.pid);
     if (!start) continue; // process gone
     if (reg.procStart && String(reg.procStart) !== start) continue; // pid reused by something else
@@ -1061,7 +1061,37 @@ function updateTray() {
 // ---------- jump to a session's terminal ----------
 function focusTerminal(pet) {
   if (!pet || !pet.reg || pet.reg.demo) return;
+  if (pet.reg.kind === "bg") return openBackground(pet); // a background session opens with `claude attach`
   execFile("python3", [path.join(__dirname, "focus.py"), String(pet.reg.pid), pet.reg.name || ""], { timeout: 8000 }, () => {});
+}
+
+// A background session has no terminal of its own. Raise the terminal already attached to it,
+// or open a new GNOME Terminal running `claude attach <job id>`.
+const CLAUDE_BIN = [path.join(HOME, ".local", "bin", "claude")].find((f) => fs.existsSync(f)) || "claude";
+function attachedPid(id) {
+  for (const d of (() => { try { return fs.readdirSync("/proc"); } catch { return []; } })()) {
+    if (!/^\d+$/.test(d)) continue;
+    let argv;
+    try { argv = fs.readFileSync(`/proc/${d}/cmdline`, "utf8").split("\0"); } catch { continue; }
+    const at = argv.indexOf("attach");
+    if (at >= 0 && argv[at + 1] === id) return d;
+  }
+  return null;
+}
+const lastAttach = new Map(); // job id -> when a terminal was last opened, so a double click opens only one
+function openBackground(pet) {
+  const id = String(pet.reg.jobId || pet.reg.sessionId || "");
+  if (!/^[\w.-]{1,80}$/.test(id)) return;
+  const pid = attachedPid(id);
+  if (pid) {
+    execFile("python3", [path.join(__dirname, "focus.py"), pid, pet.reg.name || ""], { timeout: 8000 }, () => {});
+    return;
+  }
+  if (Date.now() - (lastAttach.get(id) || 0) < 4000) return;
+  lastAttach.set(id, Date.now());
+  execFile("gnome-terminal", ["--working-directory", pet.reg.cwd || HOME, "--", CLAUDE_BIN, "attach", id], { timeout: 8000 }, (err) => {
+    if (err) console.error(`attach ${id}:`, err.message);
+  });
 }
 
 /** The pet, and the subagent if it was a subagent's window, that sent a message. */
