@@ -17,6 +17,9 @@ contextBridge.exposeInMainWorld("pets", {
   // the app's own windows
   days: () => ipcRenderer.invoke("days"),
   day: (date) => ipcRenderer.invoke("day", date),
+  done: (date) => ipcRenderer.invoke("done", date), // what background sessions finished that day
+  doneCopy: (date) => ipcRenderer.invoke("done-copy", date),
+  openLink: (url) => ipcRenderer.send("open-link", url), // a pull request, in the browser
   onAsk: (fn) => ipcRenderer.on("ask", (_e, ask) => fn(ask)),
   askReply: (id, reply) => ipcRenderer.send("ask-reply", { id, reply }),
   phone: (what, data) => ipcRenderer.invoke("phone", what, data),

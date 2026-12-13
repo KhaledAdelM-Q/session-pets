@@ -4,7 +4,7 @@
 // registry (~/.claude/sessions/<pid>.json), the same data the terminal tab header uses.
 // The hooks (~/.claude/pets/report.py -> ~/.claude/pets/status/<session>.json) only add
 // detail, such as which tool is running. See state.js for how the two are combined.
-const { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, screen, Tray } = require("electron");
+const { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, screen, shell, Tray } = require("electron");
 const { execFile } = require("child_process");
 const fs = require("fs");
 const os = require("os");
@@ -1071,13 +1071,15 @@ function updateTray() {
   if (!tray) return;
   const count = pets.size;
   const lim = meters.limits;
-  const warn = Boolean(lim && lim.worst >= LIMIT_WARN);
+  const loginLv = loginWatch.level();
+  const warn = Boolean((lim && lim.worst >= LIMIT_WARN) || loginLv);
   if (warn !== trayWarn) {
     trayWarn = warn;
     tray.setImage(trayIcon(warn));
   }
-  tray.setToolTip(`Session pets: ${count} session${count === 1 ? "" : "s"}${quiet.on ? " · quiet" : ""}${lim ? "\n" + limitText(lim) : ""}`);
+  tray.setToolTip(`Session pets: ${count} session${count === 1 ? "" : "s"}${quiet.on ? " · quiet" : ""}${lim ? "\n" + limitText(lim) : ""}${loginLv ? "\n" + loginLv.text : ""}`);
   tray.setContextMenu(Menu.buildFromTemplate([
+    ...(loginLv ? [{ label: `⚠ ${loginLv.text} · Renew login…`, click: openLogin }, { type: "separator" }] : []),
     { label: `${count} session${count === 1 ? "" : "s"} running`, enabled: false },
     ...(lim ? [{ label: `${warn ? "⚠ " : ""}${limitText(lim) || "Usage limits: low"}`, enabled: false }] : []),
     ...[...pets.values()].map((p) => ({ label: `${p.payload.name}: ${p.payload.state}`, click: () => focusTerminal(p) })),
@@ -1404,8 +1406,19 @@ function openReport() {
 }
 ipcMain.handle("days", () => {
   const today = require("./stats.js").dateOf();
-  const all = stats.dates();
-  return all.includes(today) ? all : [today, ...all];
+  const all = new Set([today, ...stats.dates(), ...Done.dates()]);
+  return [...all].sort().reverse();
+});
+// "What got done": background sessions that finished that day (done.js)
+const Done = require("./done");
+ipcMain.handle("done", (_e, date) => (/^\d{4}-\d\d-\d\d$/.test(String(date)) ? Done.doneOn(date) : []));
+ipcMain.handle("done-copy", (_e, date) => {
+  if (!/^\d{4}-\d\d-\d\d$/.test(String(date))) return false;
+  clipboard.writeText(Done.asText(date, Done.doneOn(date)));
+  return true;
+});
+ipcMain.on("open-link", (_e, url) => {
+  if (/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(String(url))) shell.openExternal(String(url));
 });
 ipcMain.handle("day", (_e, date) => (/^\d{4}-\d\d-\d\d$/.test(String(date)) ? stats.report(date) : null));
 
@@ -1419,6 +1432,24 @@ const launcher = Launcher({
   appDir: __dirname,
   notify: (title, body) => execFile("notify-send", ["-a", "Session pets", ...NOTIFY_ICON, title, body], () => {}),
 });
+// ---------- the Claude Code login: warn before it runs out (login.js) ----------
+const Login = require("./login");
+const loginWatch = Login({ claudeBin: CLAUDE_BIN, onChange: (lv) => { loginNotice(lv); updateTray(); } });
+function openLogin() {
+  execFile("gnome-terminal", ["--title", "Claude login", "--", CLAUDE_BIN, "auth", "login"], { timeout: 8000 }, () => {});
+}
+/** One notification per warning level per day, with a Renew button. */
+function loginNotice(lv) {
+  if (!lv) return;
+  const key = `${lv.level}|${require("./stats.js").dateOf()}`;
+  if (settings.loginNoticed === key) return;
+  settings.loginNoticed = key;
+  changed();
+  const body = lv.level === "expired" ? "Background sessions cannot run until you log in again." : "Renew it now so background sessions keep running.";
+  execFile("notify-send", ["-a", "Session pets", "-u", lv.level === "soon" ? "normal" : "critical", ...NOTIFY_ICON, "-A", "renew=Renew login", "--wait", lv.text, body],
+    { timeout: 30 * 60_000 }, (err, out) => { if (!err && String(out).trim() === "renew") openLogin(); });
+}
+
 let launchWin = null;
 function openLaunch() {
   if (launchWin && !launchWin.isDestroyed()) {
@@ -1728,6 +1759,7 @@ app.whenReady().then(() => {
   setInterval(sweepMeters, 3600_000);
   scan();
   checkQuiet();
+  loginWatch.start(); // warn before the Claude login runs out
   launcher.writeDesktop(); // the dock icon and its shortcuts to recent folders
   setInterval(() => launcher.writeDesktop(), 3600_000);
   handleArgs(process.argv);
