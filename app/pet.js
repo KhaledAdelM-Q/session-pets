@@ -252,6 +252,13 @@
       reshape();
     }, soon ? 0 : 350);
   }
+  // an open bundle stays open while the mouse is on any of its pets (at most one message every 2 s)
+  let hoverSent = 0;
+  document.addEventListener("mousemove", () => {
+    if (Date.now() - hoverSent < 2000) return;
+    hoverSent = Date.now();
+    window.pets.hover();
+  });
   for (const el of [char, tag, card]) {
     el.addEventListener("mouseenter", showCard);
     el.addEventListener("mouseleave", () => hideCard(false));

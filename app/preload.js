@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld("pets", {
   socket: (rect) => ipcRenderer.send("socket", rect),
   menu: () => ipcRenderer.send("menu"),
   focus: () => ipcRenderer.send("focus"),
+  hover: () => ipcRenderer.send("hover"), // the mouse is on a pet: an open bundle stays open
   act: (what) => ipcRenderer.send("act", what), // the hover card's buttons: open, logs, stop
   // reply: { behavior: "allow" | "deny" } for a permission, { answer: "<option>" } for a question
   answer: (id, reply) => ipcRenderer.send("answer", { id, ...reply }),

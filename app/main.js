@@ -846,7 +846,13 @@ let expandUntil = 0; // clicking the group shows every pet for a minute
 function crowd() {
   const all = [...pets.values()].filter((p) => p.ready);
   const resting = all.filter((p) => ["idle", "done"].includes(p.payload.state) && p.hiddenWhile === null && !p.payload.ask && !p.kids.size);
-  const fold = settings.group && all.length > CROWD_AT && Date.now() > expandUntil && resting.length >= 2 ? resting : [];
+  // Bundle mode (the default): every visible pet folds into one bundle; clicking it opens them (openBundle).
+  const bundling = settings.bundle !== false;
+  const visible = all.filter((p) => p.hiddenWhile === null);
+  const closed = Date.now() > expandUntil;
+  const fold = bundling
+    ? (closed && visible.length >= 2 ? visible : [])
+    : settings.group && all.length > CROWD_AT && closed && resting.length >= 2 ? resting : [];
   const ids = new Set(fold.map((p) => p.key));
   for (const p of all) {
     const was = p.folded;
@@ -855,7 +861,8 @@ function crowd() {
     if (p.folded) hidePet(p);
     else if (shouldShow(p)) showPet(p);
   }
-  const members = fold.map((p) => ({ key: p.key, name: p.payload.name, state: p.payload.state, since: p.payload.since, robot: lookFor(p.key, p.payload.project) }));
+  const inBundle = bundling ? (visible.length >= 2 ? visible : []) : fold; // open or not, the bundle stays as the anchor
+  const members = inBundle.map((p) => ({ key: p.key, name: p.payload.name, state: p.payload.state, since: p.payload.since, robot: lookFor(p.key, p.payload.project) }));
   if (!members.length) {
     if (group && !group.win.isDestroyed()) group.win.hide();
     if (group) group.members = [];
@@ -865,7 +872,7 @@ function crowd() {
   if (!group || group.win.isDestroyed()) {
     // Its own remembered spot, else the spot of the first pet it folds in (now free).
     const saved = settings.positions.group;
-    const [fx, fy] = fold[0].win.getPosition();
+    const [fx, fy] = (fold[0] || inBundle[0]).win.getPosition();
     const pos = saved && onScreen(saved) ? saved : { x: fx, y: fy };
     const win = floatWindow({ x: pos.x, y: pos.y, width: WIN_W, height: WIN_H, title: "Resting sessions", page: "group.html" });
     group = { win, ready: false, members };
@@ -880,9 +887,87 @@ function crowd() {
   if (group.ready && !group.win.isVisible()) group.win.showInactive();
   drawCables();
 }
+// ---------- the bundle: click it and every pet spreads out beside it; they fold back by themselves ----------
+const BUNDLE_OPEN_MS = 20_000; // after the mouse was last on a pet
+let collapseTimer = null;
+const bundleOpen = () => settings.bundle !== false && Date.now() <= expandUntil;
+function scheduleCollapse() {
+  clearTimeout(collapseTimer);
+  collapseTimer = setTimeout(() => {
+    if (Date.now() >= expandUntil) {
+      crowd();
+      drawCables();
+    } else scheduleCollapse();
+  }, Math.max(200, expandUntil - Date.now() + 100));
+}
+/** Lay the pets out in rows beside the bundle, toward the middle of the screen (not saved as their spots). */
+function layoutBundle() {
+  if (!group || group.win.isDestroyed()) return;
+  const [gx, gy] = group.win.getPosition();
+  const wa = screen.getDisplayNearestPoint({ x: gx + WIN_W / 2, y: gy + WIN_H / 2 }).workArea;
+  const left = gx + WIN_W / 2 > wa.x + wa.width / 2;
+  const up = gy + WIN_H / 2 > wa.y + wa.height / 2;
+  const stepX = WIN_W - 40;
+  const stepY = 190;
+  const room = left ? gx - wa.x : wa.x + wa.width - (gx + WIN_W);
+  const perRow = Math.max(1, Math.min(6, Math.floor((room + 40) / stepX)));
+  const rank = (st) => (st === "needs" ? 0 : ["working", "thinking", "compacting", "stale"].includes(st) ? 1 : 2);
+  const list = [...pets.values()].filter((p) => p.ready && p.hiddenWhile === null)
+    .sort((a, b) => rank(a.payload.state) - rank(b.payload.state) || String(a.payload.name).localeCompare(String(b.payload.name)));
+  list.forEach((pet, i) => {
+    const col = i % perRow;
+    const row = Math.floor(i / perRow);
+    let x = left ? gx - (col + 1) * stepX : gx + (col + 1) * stepX;
+    let y = up ? gy - row * stepY : gy + row * stepY;
+    x = Math.min(Math.max(x, wa.x), wa.x + wa.width - WIN_W);
+    y = Math.min(Math.max(y, wa.y), wa.y + wa.height - WIN_H);
+    if (!pet.win.isDestroyed()) pet.win.setPosition(Math.round(x), Math.round(y));
+    placeKids(pet);
+  });
+}
+function openBundle() {
+  if (!group || group.win.isDestroyed() || !group.members.length) return;
+  expandUntil = Date.now() + BUNDLE_OPEN_MS;
+  layoutBundle();
+  crowd();
+  for (const pet of pets.values()) if (!pet.folded && !pet.win.isDestroyed() && pet.win.isVisible()) pet.win.moveTop();
+  drawCables();
+  scheduleCollapse();
+}
+function closeBundle() {
+  expandUntil = 0;
+  clearTimeout(collapseTimer);
+  crowd();
+  drawCables();
+}
+/** The mouse is on a pet: keep the bundle open a while longer. */
+function keepBundleOpen() {
+  if (!bundleOpen()) return;
+  expandUntil = Math.max(expandUntil, Date.now() + BUNDLE_OPEN_MS);
+  scheduleCollapse();
+}
+/** Bundle mode off: every pet goes back to its own spot. */
+function restoreHomes() {
+  for (const pet of pets.values()) {
+    const saved = settings.positions[pet.posKey];
+    const home = saved && onScreen(saved) ? saved : slotPosition(pet.slot);
+    if (!pet.win.isDestroyed()) pet.win.setPosition(home.x, home.y);
+    placeKids(pet);
+  }
+}
+function toggleBundle() {
+  settings.bundle = settings.bundle === false;
+  changed();
+  expandUntil = 0;
+  if (settings.bundle === false) restoreHomes();
+  crowd();
+  drawCables();
+}
+ipcMain.on("hover", () => keepBundleOpen());
+
 function sendGroup() {
   if (!group || !group.ready || group.win.isDestroyed()) return;
-  group.win.webContents.send("state", { members: group.members, quiet: quiet.on });
+  group.win.webContents.send("state", { members: group.members, quiet: quiet.on, bundle: settings.bundle !== false, open: bundleOpen() });
 }
 
 // ---------- quiet mode: no chime and small pets during calls and full-screen work ----------
@@ -919,6 +1004,7 @@ async function checkQuiet() {
 // ---------- app menu: the tray icon, and the bottom of every pet's menu ----------
 let tray = null;
 function showAll() {
+  if (settings.bundle !== false && group && group.members.length) return openBundle();
   expandUntil = Date.now() + 60_000;
   for (const pet of pets.values()) {
     pet.hiddenWhile = null;
@@ -1009,6 +1095,7 @@ function appMenu() {
     { label: "Hide all pets until they change", click: hideAll },
     { label: "Line up all pets in their corner", click: lineUp },
     { label: "Fade the pet of the terminal in front", type: "checkbox", checked: settings.fadeSeen, click: () => { settings.fadeSeen = !settings.fadeSeen; changed(); scanSoon(); } },
+    { label: "Keep all pets in one bundle (click it to open them)", type: "checkbox", checked: settings.bundle !== false, click: toggleBundle },
     { label: `Group resting sessions when more than ${CROWD_AT}`, type: "checkbox", checked: settings.group, click: () => { settings.group = !settings.group; changed(); crowd(); } },
     {
       label: "New pets start on",
@@ -1239,7 +1326,11 @@ ipcMain.on("socket", (event, rect) => {
 ipcMain.on("act", (event, what) => {
   const { pet } = ownerOf(event);
   if (!pet || !pet.reg || pet.reg.demo) return;
-  if (what === "open") return focusTerminal(pet);
+  if (what === "open") {
+    focusTerminal(pet);
+    if (bundleOpen()) closeBundle();
+    return;
+  }
   if (pet.reg.kind !== "bg") return;
   const item = backgroundItems(pet).find((i) => i.id === what);
   if (item) item.click();
@@ -1255,6 +1346,7 @@ function openNextWaiting() {
 ipcMain.on("focus", (event) => {
   const { pet, group: isGroup } = ownerOf(event);
   if (isGroup) {
+    if (settings.bundle !== false) return bundleOpen() ? closeBundle() : openBundle();
     if (group.members.some((m) => { const p = pets.get(m.key); return p && p.reg && p.reg.kind === "bg"; })) return openAgentList();
     expandUntil = Date.now() + 60_000;
     crowd();
@@ -1262,6 +1354,7 @@ ipcMain.on("focus", (event) => {
     return;
   }
   focusTerminal(pet);
+  if (bundleOpen()) closeBundle(); // picked one: the rest fold back
 });
 
 // Allow / Deny clicked on a pet: report.py is waiting for this file.
@@ -1559,12 +1652,15 @@ ipcMain.on("menu", (event) => {
   const { pet, kid, group: isGroup } = ownerOf(event);
   if (isGroup) {
     Menu.buildFromTemplate([
-      { label: "Resting sessions: click one to open its terminal", enabled: false },
+      { label: settings.bundle !== false ? "Sessions: click one to open it" : "Resting sessions: click one to open its terminal", enabled: false },
       ...group.members.map((m) => ({ label: `${m.name}: ${m.state}`, click: () => focusTerminal(pets.get(m.key)) })),
       { type: "separator" },
       { label: "Open the list of all sessions", click: openAgentList },
-      { label: "Show them for a minute", click: () => { expandUntil = Date.now() + 60_000; crowd(); setTimeout(crowd, 60_500); } },
-      { label: "Stop grouping resting sessions", click: () => { settings.group = false; changed(); crowd(); } },
+      ...(settings.bundle !== false
+        ? [{ label: bundleOpen() ? "Close the bundle" : "Open the bundle", click: () => (bundleOpen() ? closeBundle() : openBundle()) }]
+        : [{ label: "Show them for a minute", click: () => { expandUntil = Date.now() + 60_000; crowd(); setTimeout(crowd, 60_500); } },
+           { label: "Stop grouping resting sessions", click: () => { settings.group = false; changed(); crowd(); } }]),
+      { label: "Keep all pets in one bundle", type: "checkbox", checked: settings.bundle !== false, click: toggleBundle },
     ]).popup({ window: group.win });
     return;
   }
