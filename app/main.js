@@ -907,13 +907,23 @@ function layoutBundle() {
   const wa = screen.getDisplayNearestPoint({ x: gx + WIN_W / 2, y: gy + WIN_H / 2 }).workArea;
   const left = gx + WIN_W / 2 > wa.x + wa.width / 2;
   const up = gy + WIN_H / 2 > wa.y + wa.height / 2;
-  const stepX = WIN_W - 40;
-  const stepY = 190;
-  const room = left ? gx - wa.x : wa.x + wa.width - (gx + WIN_W);
-  const perRow = Math.max(1, Math.min(6, Math.floor((room + 40) / stepX)));
   const rank = (st) => (st === "needs" ? 0 : ["working", "thinking", "compacting", "stale"].includes(st) ? 1 : 2);
   const list = [...pets.values()].filter((p) => p.ready && p.hiddenWhile === null)
     .sort((a, b) => rank(a.payload.state) - rank(b.payload.state) || String(a.payload.name).localeCompare(String(b.payload.name)));
+  // Far enough apart that bubbles and name tags (up to ~190 px wide) do not cover each other; closer only
+  // when that many pets would not fit on the screen otherwise.
+  const room = left ? gx - wa.x : wa.x + wa.width - WIN_W - gx; // for columns beside the bundle
+  const vroom = up ? gy - wa.y : wa.y + wa.height - WIN_H - gy; // for rows above or below it
+  const fit = (sx, sy) => ({ cols: Math.max(1, Math.floor(room / sx)), rows: Math.max(1, Math.floor(vroom / sy) + 1) });
+  let stepX = WIN_W + 12;
+  let stepY = 236;
+  let f = fit(stepX, stepY);
+  while (f.cols * f.rows < list.length && (stepX > 170 || stepY > 190)) {
+    stepX = Math.max(170, stepX - 10);
+    stepY = Math.max(190, stepY - 10);
+    f = fit(stepX, stepY);
+  }
+  const perRow = Math.min(f.cols, Math.max(6, Math.ceil(list.length / f.rows)));
   list.forEach((pet, i) => {
     const col = i % perRow;
     const row = Math.floor(i / perRow);
