@@ -987,6 +987,7 @@ function appMenu() {
         click: () => { settings.petSize = id; changed(); sendAll(); },
       })),
     },
+    { label: "New Claude session…  (Super+Alt+C)", click: openLaunch },
     { label: "Open the session waiting longest  (Super+Alt+N)", click: openNextWaiting },
     { label: "Desktop notification when a session needs you", type: "checkbox", checked: settings.notify !== false, click: () => { settings.notify = settings.notify === false; changed(); } },
     {
@@ -1408,6 +1409,63 @@ ipcMain.handle("day", (_e, date) => (/^\d{4}-\d\d-\d\d$/.test(String(date)) ? st
 // ---------- phone alerts: a session needs you and you have been away ----------
 let phoneWin = null;
 const sentAway = new Set(); // pet key + the moment it started waiting: one message each
+// ---------- New Claude session: the dock icon, its window and the tray item (see launcher.js) ----------
+const Launcher = require("./launcher");
+const launcher = Launcher({
+  claudeBin: CLAUDE_BIN,
+  appDir: __dirname,
+  notify: (title, body) => execFile("notify-send", ["-a", "Session pets", "-i", path.join(__dirname, "icon.png"), title, body], () => {}),
+});
+let launchWin = null;
+function openLaunch() {
+  if (launchWin && !launchWin.isDestroyed()) {
+    launchWin.show();
+    raise(launchWin);
+    return;
+  }
+  launchWin = new BrowserWindow({
+    width: 520, height: 430, title: "New Claude session", autoHideMenuBar: true, icon: path.join(__dirname, "icon.png"),
+    webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false },
+  });
+  launchWin.loadFile("launch.html");
+  launchWin.on("closed", () => { launchWin = null; });
+}
+ipcMain.handle("launch", async (_e, what, data = {}) => {
+  if (what === "folders") return { folders: launcher.recentFolders(settings.launchLast), last: settings.launchLast || "", how: settings.launchHow || "bg" };
+  if (what === "browse") {
+    const r = await dialog.showOpenDialog(launchWin || undefined, { title: "Project folder", properties: ["openDirectory"], defaultPath: settings.launchLast || HOME });
+    if (r.canceled || !r.filePaths[0]) return null;
+    return { folders: launcher.recentFolders(r.filePaths[0]), picked: r.filePaths[0] };
+  }
+  if (what === "start") {
+    const how = data.how === "open" ? "open" : "bg";
+    const r = await launcher.start({ cwd: String(data.cwd || ""), task: String(data.task || ""), how });
+    if (r.ok) {
+      settings.launchLast = String(data.cwd);
+      settings.launchHow = how;
+      changed();
+      scanSoon();
+      setTimeout(() => launcher.writeDesktop(), 3000);
+    }
+    return r;
+  }
+  return null;
+});
+/** The dock icon's requests, from this copy's start or from a second copy (second-instance). */
+function handleArgs(argv) {
+  const at = (argv || []).find((a) => typeof a === "string" && a.startsWith("--new-session-in="));
+  if (at) {
+    const cwd = at.slice("--new-session-in=".length);
+    launcher.start({ cwd, task: "", how: "open" }).then((r) => {
+      if (!r.ok) execFile("notify-send", ["-a", "Session pets", "-i", path.join(__dirname, "icon.png"), "Could not start a session", r.error || ""], () => {});
+      else scanSoon();
+    });
+    return;
+  }
+  if ((argv || []).includes("--new-session")) openLaunch();
+}
+app.on("second-instance", (_e, argv) => handleArgs(argv));
+
 function openPhone() {
   if (phoneWin && !phoneWin.isDestroyed()) {
     phoneWin.show();
@@ -1623,6 +1681,7 @@ app.whenReady().then(() => {
     globalShortcut.register("Super+Alt+P", showAll);
     globalShortcut.register("Super+Alt+A", openAskWindow);
     globalShortcut.register("Super+Alt+N", openNextWaiting);
+    globalShortcut.register("Super+Alt+C", openLaunch);
     globalShortcut.register("Super+Alt+Q", () => {
       settings.quiet = settings.quiet === "on" ? "auto" : "on";
       changed();
@@ -1666,6 +1725,9 @@ app.whenReady().then(() => {
   setInterval(sweepMeters, 3600_000);
   scan();
   checkQuiet();
+  launcher.writeDesktop(); // the dock icon and its shortcuts to recent folders
+  setInterval(() => launcher.writeDesktop(), 3600_000);
+  handleArgs(process.argv);
 });
 
 app.on("before-quit", () => { app.isQuitting = true; });

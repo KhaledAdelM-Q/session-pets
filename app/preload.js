@@ -20,4 +20,5 @@ contextBridge.exposeInMainWorld("pets", {
   onAsk: (fn) => ipcRenderer.on("ask", (_e, ask) => fn(ask)),
   askReply: (id, reply) => ipcRenderer.send("ask-reply", { id, reply }),
   phone: (what, data) => ipcRenderer.invoke("phone", what, data),
+  launch: (what, data) => ipcRenderer.invoke("launch", what, data), // the New Claude session window
 });
