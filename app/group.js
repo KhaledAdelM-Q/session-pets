@@ -30,18 +30,26 @@
       ? `${list}\n${open ? "Click to fold them back" : "Click to open them; pick one to open it"}`
       : `${list}\nClick to show them for a minute; right-click to open one`;
     document.body.classList.toggle("quiet", Boolean(quiet));
-    const key = JSON.stringify(members.slice(0, 3).map((m) => m.robot));
+    // The stack shows three sessions, the ones that need you or are working first. Each one moves (or rests)
+    // with its own session's state; the bundle itself has none, so one busy session does not set them all going.
+    const STATES = ["idle", "thinking", "working", "needs", "done", "stale", "compacting"];
+    const rank = (st) => (st === "needs" ? 0 : ["working", "thinking", "compacting", "stale"].includes(st) ? 1 : 2);
+    const shown = [...members].sort((a, b) => rank(a.state) - rank(b.state)).slice(0, 3);
+    const key = JSON.stringify(shown.map((m) => [m.key, m.robot]));
     if (key !== last) {
       last = key;
       stack.innerHTML = "";
-      members.slice(0, 3).forEach((m, i) => {
+      shown.forEach((m, i) => {
         const el = document.createElement("div");
-        el.className = "slot";
         el.style.setProperty("--i", i);
         stack.appendChild(el);
         Robots.paint(el, m.robot);
       });
     }
+    [...stack.children].forEach((el, i) => {
+      const st = shown[i] && STATES.includes(shown[i].state) ? shown[i].state : "idle";
+      el.className = `slot rb ${st}`;
+    });
     win.reshape();
   });
 })();
