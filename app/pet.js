@@ -225,12 +225,14 @@
     card.style.setProperty("--pc", /^#[0-9a-f]{6}$/i.test(rec.colour || "") ? rec.colour : "#9d8f98");
     $("cName").textContent = rec.name || rec.project || "claude";
     const long = ago(now() - (rec.since || now()));
-    $("cState").textContent = long && !/ago|min|h\b/.test(v.text) ? `${v.text} · ${long}` : v.text;
+    const where = rec.cwd ? rec.cwd.replace(/^\/home\/[^/]+/, "~") : "";
+    const stateText = long && !/ago|min|h\b/.test(v.text) ? `${v.text} · ${long}` : v.text;
+    $("cState").textContent = where ? `${stateText} · ${where}` : stateText; // one line, so the card fits
+    $("cState").title = [stateText, rec.cwd].filter(Boolean).join("\n");
     const detail = rec.ask ? `${rec.ask.tool}: ${rec.ask.full || rec.ask.detail || ""}` : rec.tool && rec.detail ? `${rec.tool}: ${rec.detail}` : v.sub || rec.summary || "";
     $("cDetail").hidden = !detail;
     $("cDetail").textContent = detail;
-    $("cWhere").hidden = !rec.cwd;
-    $("cWhere").textContent = rec.cwd ? rec.cwd.replace(/^\/home\/[^/]+/, "~") : "";
+    $("cWhere").hidden = true; // (the folder is on the state line)
     $("cLogs").hidden = $("cStop").hidden = !rec.bg;
     $("cOpen").textContent = rec.bg ? "Open" : "Terminal";
   }
