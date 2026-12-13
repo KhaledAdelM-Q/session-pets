@@ -58,7 +58,7 @@ let settings = {
   muted: false, positions: {}, assign: {}, kidSpots: {}, quiet: "auto", group: true, home: { display: null, corner: "br" },
   sound: "chime", // chime | tune (each session its own) | voice (says the session's name)
   fadeSeen: true, // fade the pet of the terminal you are looking at
-  phone: { url: "", after: 5 }, // ntfy topic for "needs you" while you are away, and minutes away
+  phone: { url: "", after: 5, done: true }, // ntfy topic for "needs you" (and "is done") while you are away, and minutes away
 };
 function loadSettings() {
   try {
@@ -71,7 +71,7 @@ function loadSettings() {
   if (!CORNERS[settings.home.corner]) settings.home.corner = "br";
   if (!["auto", "on", "off"].includes(settings.quiet)) settings.quiet = "auto";
   if (!["chime", "tune", "voice"].includes(settings.sound)) settings.sound = "chime";
-  settings.phone = { url: "", after: 5, ...(settings.phone || {}) };
+  settings.phone = { url: "", after: 5, done: true, ...(settings.phone || {}) };
   // The pet window grew taller (its robot stays at the bottom): move saved spots up once.
   const grew = WIN_H - (settings.winH || OLD_WIN_H);
   if (grew) {
@@ -1629,7 +1629,7 @@ function openPhone() {
     return;
   }
   phoneWin = new BrowserWindow({
-    width: 560, height: 470, title: "Session pets: phone alerts", autoHideMenuBar: true, icon: path.join(__dirname, "icon.png"),
+    width: 560, height: 540, title: "Session pets: phone alerts", autoHideMenuBar: true, icon: path.join(__dirname, "icon.png"),
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false },
   });
   phoneWin.loadFile("phone.html");
@@ -1657,7 +1657,7 @@ ipcMain.handle("phone", async (_e, what, data = {}) => {
   if (url && !topicUrl(url)) return { ok: false, error: "That is not a topic address, e.g. https://ntfy.sh/your-topic." };
   if (what === "test") return url ? notifyPhone(topicUrl(url), "Test from session pets: alerts will look like this.") : { ok: false, error: "Enter the topic address first." };
   if (what === "save") {
-    settings.phone = { url: url ? topicUrl(url) : "", after: [2, 5, 10, 20].includes(data.after) ? data.after : 5 };
+    settings.phone = { url: url ? topicUrl(url) : "", after: [2, 5, 10, 20].includes(data.after) ? data.after : 5, done: data.done !== false };
     changed();
     return { ok: true, url: settings.phone.url };
   }
@@ -1665,15 +1665,22 @@ ipcMain.handle("phone", async (_e, what, data = {}) => {
 });
 async function checkAway() {
   if (!settings.phone.url || quiet.on) return;
-  const waiting = [...pets.values()].filter((p) => p.payload && p.payload.state === "needs" && p.reg && !p.reg.demo && !sentAway.has(`${p.key}|${p.payload.since}`));
-  if (!waiting.length) return;
+  const real = (p) => p.payload && p.reg && !p.reg.demo && !sentAway.has(`${p.key}|${p.payload.state}|${p.payload.since}`);
+  const waiting = [...pets.values()].filter((p) => real(p) && p.payload.state === "needs");
+  const finished = settings.phone.done !== false ? [...pets.values()].filter((p) => real(p) && p.payload.state === "done") : [];
+  if (!waiting.length && !finished.length) return;
   const out = await run("gdbus", ["call", "--session", "--dest", "org.gnome.Mutter.IdleMonitor", "--object-path", "/org/gnome/Mutter/IdleMonitor/Core", "--method", "org.gnome.Mutter.IdleMonitor.GetIdletime"]);
   const idle = Number((/(\d+)/.exec(out) || [])[1] || 0);
   if (idle < settings.phone.after * 60_000) return;
+  const awaySince = Date.now() / 1000 - idle / 1000; // only sessions that finished after you left
   for (const p of waiting) {
-    sentAway.add(`${p.key}|${p.payload.since}`);
+    sentAway.add(`${p.key}|needs|${p.payload.since}`);
     const what = p.payload.question ? "has a question" : p.payload.tool ? `asks to use ${p.payload.tool}` : "needs you";
     await notifyPhone(settings.phone.url, `${p.payload.name} ${what}`);
+  }
+  for (const p of finished) {
+    sentAway.add(`${p.key}|done|${p.payload.since}`);
+    if (Number(p.payload.since) >= awaySince) await notifyPhone(settings.phone.url, `${p.payload.name} is done`);
   }
 }
 

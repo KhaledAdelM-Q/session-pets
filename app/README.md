@@ -73,7 +73,9 @@ click it to open its terminal, right-click for its menu (robot, accessory, hide,
 - **Sound:** tray → When a session needs you: the same chime, each session's own three-note tune, or its name
   spoken (`spd-say`). Mute and quiet mode silence all three.
 - **Phone alerts:** tray → Phone alerts… takes an ntfy topic address. When you have been away (GNOME idle time) for
-  the chosen minutes and a session waits, one short message goes there ("Run asks to use Bash"; never the command).
+  the chosen minutes and a session waits, one short message goes there ("Run asks to use Bash"; never the command),
+  and, unless turned off there, one when a session finishes while you are away ("Run is done"). "Make up a topic
+  name" fills in a long random topic.
   Off until you set a topic; skipped in quiet mode.
 - **Your day:** the app counts per session the time working and waiting on you, permissions, test runs, subagents
   and files changed into `~/.claude/pets/days/<date>.json` (`stats.js`). Tray → Your day… shows it
