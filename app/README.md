@@ -103,6 +103,12 @@ click it to open its terminal, right-click for its menu (robot, accessory, hide,
   the background or open it in a terminal. The launcher's right-click menu starts a session in one of the five most
   recent folders. A folder Claude Code has not trusted yet opens an interactive `claude` there instead, for the
   trust question (background sessions cannot ask it).
+- **What got done:** tray → Your day… lists the background sessions that finished that day, by project, with
+  Claude's one-line result and buttons for their pull requests (`done.js`, from `~/.claude/jobs/*/state.json`).
+  Copy as text puts the list on the clipboard.
+- **Login expiry:** once an hour the app asks `claude auth status` (no token is read). From 48 hours before
+  `loginExpiresAt`, the tray icon gets the amber dot and a Renew login item (`claude auth login`), plus one
+  notification per level per day: urgent in the last 6 hours and after it has expired (`login.js`).
 
 ## Subagents
 
