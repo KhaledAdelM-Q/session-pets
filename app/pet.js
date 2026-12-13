@@ -212,9 +212,24 @@
       batt.classList.toggle("tired", lim.worst >= 95);
       batt.title = `Usage: ${lim.text}`;
     }
+    fitBubble();
     paintCard();
     reshape();
   }
+
+  // The summary under the bubble: 2 lines, up to 5 while the mouse is on the bubble, and fewer whenever the
+  // bubble would reach past the top of the window (its first line, the state, must always show).
+  let bubHover = false;
+  function fitBubble() {
+    sub.style.display = "";
+    if (sub.hidden) return;
+    let n = bubHover ? 5 : 2;
+    sub.style.webkitLineClamp = String(n);
+    while (bub.getBoundingClientRect().top < 2 && n > 1) sub.style.webkitLineClamp = String(--n);
+    if (bub.getBoundingClientRect().top < 2) sub.style.display = "none";
+  }
+  bub.addEventListener("mouseenter", () => { bubHover = true; fitBubble(); reshape(); });
+  bub.addEventListener("mouseleave", () => { bubHover = false; fitBubble(); reshape(); });
 
   // ---------- the hover card: details and quick actions while the mouse rests on the pet ----------
   const card = $("card");
