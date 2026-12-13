@@ -1250,7 +1250,7 @@ function backgroundItems(pet) {
     {
       id: "logs",
       label: "Show its recent output",
-      click: () => execFile("gnome-terminal", ["--title", `${name}: recent output`, "--", "bash", "-c", '"$0" logs "$1" | less -R +G', CLAUDE_BIN, id], () => {}),
+      click: () => showOutput(id, name),
     },
     {
       id: "stop",
@@ -1513,6 +1513,25 @@ ipcMain.handle("days", () => {
   return [...all].sort().reverse();
 });
 // "What got done": background sessions that finished that day (done.js)
+// The Output button: `claude logs` gives the session's screen as it was drawn (cursor moves and clears, which a pager
+// shows as ^M and words run together), so it is replayed into plain text first and that is what the terminal shows.
+const Screen = require("./screen");
+function showOutput(id, name) {
+  execFile(CLAUDE_BIN, ["logs", id], { maxBuffer: 64 * 1024 * 1024, encoding: "utf8" }, (err, out) => {
+    const text = err && !out ? "" : Screen.render(out || "");
+    if (!text) {
+      execFile("notify-send", ["-a", "Session pets", ...NOTIFY_ICON, `${name}: no output yet`,
+        String(err ? err.message : "This session has not shown anything yet.").trim().slice(0, 300)], () => {});
+      return;
+    }
+    const dir = path.join(os.tmpdir(), `session-pets-${process.getuid ? process.getuid() : "u"}`);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const file = path.join(dir, `output-${String(id).replace(/[^\w.-]/g, "_")}.txt`);
+    fs.writeFileSync(file, `${name}: recent output\n\n${text}\n`, { mode: 0o600 });
+    execFile("gnome-terminal", ["--title", `${name}: recent output`, "--", "less", "+G", file], () => {});
+  });
+}
+
 const Done = require("./done");
 ipcMain.handle("done", (_e, date) => (/^\d{4}-\d\d-\d\d$/.test(String(date)) ? Done.doneOn(date) : []));
 ipcMain.handle("done-copy", (_e, date) => {
