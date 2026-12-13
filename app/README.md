@@ -88,8 +88,15 @@ click it to open its terminal, right-click for its menu (robot, accessory, hide,
   it in a GNOME Terminal with `claude attach <id>`, or raises the terminal already attached to it. Right-click:
   Show its recent output (`claude logs`), Stop this session… (`claude stop`), Remove from the list… (`claude rm`);
   the last two ask first.
-- **Many background sessions:** clicking the resting group opens `claude agents`; "Show them for a minute" is in its
-  right-click menu.
+- **One bundle (the default):** every pet folds into one stack, "All sessions", whose bubble counts them ("12 sessions ·
+  3 working", or in red "2 need you"); each stacked character shows its own session's state. Click it and the pets
+  spread out beside it in rows, toward the middle of the screen, far enough apart to read (212 × 236 px, closer only
+  when they would not fit); their saved spots do not change. Picking one opens it and the rest fold back, as they do
+  20 seconds after the mouse was last on any of them, or when the bundle is clicked again. Super+Alt+P opens it.
+  Tray or the bundle's menu → Keep all pets in one bundle turns it off: then, past five, only resting sessions fold
+  (clicking that group opens `claude agents` when they are background sessions).
+- **Bubbles fit their window:** the summary under a bubble shows 2 lines, up to 5 under the mouse, and fewer when the
+  window has no room, so the state line is never cut off.
 - **Hover card:** rest the mouse on a pet for a moment: its name in the project colour, state and how long, what it
   is doing, its folder, and Open / Output / Stop buttons.
 - **Project colours:** each project's name tag gets a colour (right-click → Colour for …, or automatic).
