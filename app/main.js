@@ -17,6 +17,9 @@ const { createStats } = require("./stats.js");
 const HOME = os.homedir();
 const REGISTRY_DIR = path.join(HOME, ".claude", "sessions");
 const PETS_DIR = path.join(HOME, ".claude", "pets");
+// Notifications: their own file (GNOME caches icons by path) and the same picture as a large image beside the text.
+const NOTIFY_PNG = path.join(__dirname, "notify.png");
+const NOTIFY_ICON = ["-i", NOTIFY_PNG, "-h", `string:image-path:file://${NOTIFY_PNG}`];
 const STATUS_DIR = path.join(PETS_DIR, "status");
 const AGENTS_DIR = path.join(PETS_DIR, "agents"); // <session>/<agent>.json, one per subagent
 const DEMO_DIR = path.join(PETS_DIR, "demo-sessions"); // fake registry entries written by demo.js
@@ -829,7 +832,7 @@ function importPacks() {
       fs.writeFileSync(ROSTER_FILE + ".tmp", JSON.stringify(list, null, 2));
       fs.renameSync(ROSTER_FILE + ".tmp", ROSTER_FILE);
       fs.renameSync(file, path.join(IMAGES_DIR, "packs", `${Date.now()}-${name}`));
-      execFile("notify-send", ["-i", "dialog-information", "Session pets", `${spec.name} is ready: ${Object.keys(spec.imgs).length} pictures added.`], () => {});
+      execFile("notify-send", ["-a", "Session pets", ...NOTIFY_ICON, "Session pets", `${spec.name} is ready: ${Object.keys(spec.imgs).length} pictures added.`], () => {});
     } catch (err) {
       console.error(`importing ${name}:`, err.message);
     }
@@ -1089,7 +1092,7 @@ function notifyNeeds(pet, payload) {
   if (settings.notify === false || quiet.on || !pet.reg || pet.reg.demo) return;
   const what = payload.question ? "has a question" : payload.ask && payload.ask.tool ? `asks to use ${payload.ask.tool}` : payload.tool ? `asks to use ${payload.tool}` : "needs you";
   const body = payload.ask && payload.ask.full ? String(payload.ask.full).slice(0, 200) : "";
-  execFile("notify-send", ["-a", "Session pets", "-u", "critical", "-i", path.join(__dirname, "icon.png"), "-A", "open=Open", "--wait", `${payload.name} ${what}`, body],
+  execFile("notify-send", ["-a", "Session pets", "-u", "critical", ...NOTIFY_ICON, "-A", "open=Open", "--wait", `${payload.name} ${what}`, body],
     { timeout: 30 * 60_000 }, (err, out) => {
       if (!err && String(out).trim() === "open") focusTerminal(pets.get(pet.key));
     });
@@ -1143,7 +1146,7 @@ function backgroundItems(pet) {
   const ask = (message, detail, button) =>
     dialog.showMessageBox({ type: "question", buttons: [button, "Cancel"], defaultId: 1, cancelId: 1, message, detail }).then((r) => r.response === 0);
   const tell = (title, err, out) =>
-    execFile("notify-send", ["-a", "Session pets", "-i", path.join(__dirname, "icon.png"), title, String(err ? (out || err.message) : out || "").trim().slice(0, 300)], () => {});
+    execFile("notify-send", ["-a", "Session pets", ...NOTIFY_ICON, title, String(err ? (out || err.message) : out || "").trim().slice(0, 300)], () => {});
   return [
     {
       id: "logs",
@@ -1244,7 +1247,7 @@ ipcMain.on("act", (event, what) => {
 function openNextWaiting() {
   const waiting = [...pets.values()].filter((p) => p.payload && p.payload.state === "needs" && p.reg && !p.reg.demo).sort((a, b) => (a.payload.since || 0) - (b.payload.since || 0));
   if (waiting.length) return focusTerminal(waiting[0]);
-  execFile("notify-send", ["-a", "Session pets", "-i", path.join(__dirname, "icon.png"), "Nothing is waiting for you"], () => {});
+  execFile("notify-send", ["-a", "Session pets", ...NOTIFY_ICON, "Nothing is waiting for you"], () => {});
 }
 
 ipcMain.on("focus", (event) => {
@@ -1339,7 +1342,7 @@ function showAsk() {
 }
 function openAskWindow() {
   if (!oldestAsk()) {
-    execFile("notify-send", ["-a", "Session pets", "-i", path.join(__dirname, "icon.png"), "Nothing is waiting for you"], () => {});
+    execFile("notify-send", ["-a", "Session pets", ...NOTIFY_ICON, "Nothing is waiting for you"], () => {});
     return;
   }
   if (askWin && !askWin.win.isDestroyed()) {
@@ -1414,7 +1417,7 @@ const Launcher = require("./launcher");
 const launcher = Launcher({
   claudeBin: CLAUDE_BIN,
   appDir: __dirname,
-  notify: (title, body) => execFile("notify-send", ["-a", "Session pets", "-i", path.join(__dirname, "icon.png"), title, body], () => {}),
+  notify: (title, body) => execFile("notify-send", ["-a", "Session pets", ...NOTIFY_ICON, title, body], () => {}),
 });
 let launchWin = null;
 function openLaunch() {
@@ -1457,7 +1460,7 @@ function handleArgs(argv) {
   if (at) {
     const cwd = at.slice("--new-session-in=".length);
     launcher.start({ cwd, task: "", how: "open" }).then((r) => {
-      if (!r.ok) execFile("notify-send", ["-a", "Session pets", "-i", path.join(__dirname, "icon.png"), "Could not start a session", r.error || ""], () => {});
+      if (!r.ok) execFile("notify-send", ["-a", "Session pets", ...NOTIFY_ICON, "Could not start a session", r.error || ""], () => {});
       else scanSoon();
     });
     return;
