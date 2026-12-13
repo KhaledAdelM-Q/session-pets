@@ -1557,8 +1557,25 @@ const launcher = Launcher({
 // ---------- the Claude Code login: warn before it runs out (login.js) ----------
 const Login = require("./login");
 const loginWatch = Login({ claudeBin: CLAUDE_BIN, onChange: (lv) => { loginNotice(lv); updateTray(); } });
+// Renew login: a terminal runs `claude auth login` and stays open to show how it went (when the browser is still signed
+// in, it is over in a second). The login is checked again every 5 s for 3 minutes, so the warning goes as soon as it
+// is renewed, with a notification saying until when.
+let loginPoll = null;
 function openLogin() {
-  execFile("gnome-terminal", ["--title", "Claude login", "--", CLAUDE_BIN, "auth", "login"], { timeout: 8000 }, () => {});
+  const script = '"$0" auth login; echo; echo "You can close this window (press any key)."; read -r -n 1 -s';
+  execFile("gnome-terminal", ["--title", "Claude login", "--working-directory", HOME, "--", "bash", "-c", script, CLAUDE_BIN], { timeout: 8000 }, () => {});
+  clearInterval(loginPoll);
+  const until = Date.now() + 3 * 60_000;
+  loginPoll = setInterval(() => {
+    if (Date.now() > until) return clearInterval(loginPoll);
+    loginWatch.check();
+    if (loginWatch.level()) return;
+    clearInterval(loginPoll);
+    const exp = loginWatch.expires && loginWatch.expires();
+    const when = exp ? new Date(exp).toLocaleString([], { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+    execFile("notify-send", ["-a", "Session pets", ...NOTIFY_ICON, "Claude login renewed", when ? `It now runs until ${when}.` : "All good."], () => {});
+    updateTray();
+  }, 5000);
 }
 /** One notification per warning level per day, with a Renew button. */
 function loginNotice(lv) {

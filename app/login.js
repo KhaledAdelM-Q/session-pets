@@ -46,5 +46,6 @@ module.exports = function login({ claudeBin, onChange }) {
     },
     check,
     level,
+    expires: () => state.expires, // ms, 0 when not known
   };
 };
