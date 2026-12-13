@@ -82,6 +82,28 @@ click it to open its terminal, right-click for its menu (robot, accessory, hide,
 - **Wayland:** `start.sh` runs the app through XWayland there, so the pets still float. Not tried; jumping to a
   terminal and the fade need X11 windows.
 
+## Background sessions and starting new ones
+
+- **Background sessions** (`claude --bg`, `kind: "bg"` in `~/.claude/sessions`) get a pet too. Clicking one opens
+  it in a GNOME Terminal with `claude attach <id>`, or raises the terminal already attached to it. Right-click:
+  Show its recent output (`claude logs`), Stop this session… (`claude stop`), Remove from the list… (`claude rm`);
+  the last two ask first.
+- **Many background sessions:** clicking the resting group opens `claude agents`; "Show them for a minute" is in its
+  right-click menu.
+- **Hover card:** rest the mouse on a pet for a moment: its name in the project colour, state and how long, what it
+  is doing, its folder, and Open / Output / Stop buttons.
+- **Project colours:** each project's name tag gets a colour (right-click → Colour for …, or automatic).
+- **Needs you:** a desktop notification with an Open button (tray → Desktop notification when a session needs
+  you); image characters glow red. **Super+Alt+N** opens the session that has waited longest.
+- **Pet size:** tray → Pet size (Small, Normal, Large).
+- **Image characters** can also have Tidying memory (compacting) and No change for a while (stale) pictures.
+- **New Claude session:** the app writes a dock launcher, `~/.local/share/applications/claude-new-session.desktop`
+  (pin it to the dock). Clicking it, tray → New Claude session…, or **Super+Alt+C** opens `launch.html`: a recent
+  project (from `~/.claude/history.jsonl` and background jobs) or any folder, an optional first task, and run it in
+  the background or open it in a terminal. The launcher's right-click menu starts a session in one of the five most
+  recent folders. A folder Claude Code has not trusted yet opens an interactive `claude` there instead, for the
+  trust question (background sessions cannot ask it).
+
 ## Subagents
 
 When a session runs subagents (the Agent tool), each one gets a smaller robot in its own window, joined to its
