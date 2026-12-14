@@ -325,6 +325,9 @@
     if (p.on) card.hidden = true;
     reshape();
   });
+  // The bubble pops in from 60 % size, and the window only draws inside the area measured by reshape: measure
+  // again once it is full size, or its edges stay cut off.
+  sayEl.addEventListener("animationend", () => reshape());
 
   window.pets.onState((r) => {
     const first = rec === null;
