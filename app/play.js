@@ -37,14 +37,18 @@ module.exports = function play(d) {
     const [wx, wy] = pet.win.getPosition();
     const actor = { pet, x: x ?? wx, y: y ?? wy, home: { x: x ?? wx, y: y ?? wy }, pose: "stand", face: 1, say: "", goal: null };
     pet.playing = true;
-    pet.win.setPosition(Math.round(actor.x), Math.round(actor.y));
+    if (!ok(actor.x, actor.y)) [actor.x, actor.y] = [wx, wy];
+    actor.home = { x: actor.x, y: actor.y };
+    place(actor);
     scene.actors.set(pet.key, actor);
     show(actor);
     return actor;
   }
   function leave(actor, jump) {
     const { pet } = actor;
-    if (jump && !pet.win.isDestroyed()) pet.win.setPosition(Math.round(actor.home.x), Math.round(actor.home.y));
+    if (jump && !pet.win.isDestroyed() && ok(actor.home.x, actor.home.y)) {
+      try { pet.win.setPosition(px(actor.home.x), px(actor.home.y)); } catch {}
+    }
     pet.playing = false;
     if (scene) scene.actors.delete(pet.key);
     if (!pet.win.isDestroyed()) pet.win.webContents.send("play", { on: false });
@@ -57,7 +61,39 @@ module.exports = function play(d) {
   }
 
   // Walking: every actor with a goal takes a step each tick; walkTo resolves when it gets there (or play stops).
+  // A window position must be a whole, finite number: anything else (NaN, Infinity) made Electron throw in the
+  // main process ("conversion failure", index 1 = y) and stopped the app's walking.
+  const ok = (...v) => v.every(Number.isFinite);
+  // Math.round(-0.0000001) is -0, which Electron's setPosition rejects (the actual crash, near the top or left
+  // edge of the screen): "+ 0" turns -0 into 0.
+  const px = (v) => Math.round(v) + 0;
+  function place(a) {
+    if (a.pet.win.isDestroyed()) return;
+    if (!ok(a.x, a.y)) {
+      console.error(`[play] bad position for ${a.pet.payload && a.pet.payload.name}: x=${a.x} y=${a.y} goal=${JSON.stringify(a.goal && { x: a.goal.x, y: a.goal.y, speed: a.goal.speed })}`);
+      [a.x, a.y] = a.pet.win.getPosition(); // back to where the window really is
+      if (a.goal) {
+        const g = a.goal;
+        a.goal = null;
+        g.done();
+      }
+      return;
+    }
+    try {
+      a.pet.win.setPosition(px(a.x), px(a.y));
+    } catch (err) {
+      console.error(`[play] could not move ${a.pet.payload && a.pet.payload.name}: ${err.message}`);
+    }
+  }
   function step() {
+    try {
+      walkStep();
+    } catch (err) {
+      console.error(`[play] step failed: ${err.stack || err.message}`);
+      stopTicker();
+    }
+  }
+  function walkStep() {
     if (!scene) return stopTicker();
     let moving = false;
     for (const a of scene.actors.values()) {
@@ -79,7 +115,7 @@ module.exports = function play(d) {
         a.x += (dx / dist) * s;
         a.y += (dy / dist) * s;
       }
-      a.pet.win.setPosition(Math.round(a.x), Math.round(a.y));
+      place(a);
     }
     if (!moving) stopTicker();
   }
@@ -91,6 +127,10 @@ module.exports = function play(d) {
     return new Promise((resolve) => {
       if (actor.goal) actor.goal.done();
       if (!scene || (scene.aborted && speed < RUN) || !scene.actors.has(actor.pet.key)) return resolve();
+      if (!ok(x, y, speed) || speed <= 0) {
+        console.error(`[play] ignored a walk to x=${x} y=${y} speed=${speed} for ${actor.pet.payload && actor.pet.payload.name}`);
+        return resolve();
+      }
       const face = Math.abs(x - actor.x) > 2 ? Math.sign(x - actor.x) : actor.face;
       actor.goal = { x, y, speed, done: resolve };
       setPose(actor, "walk", face);
